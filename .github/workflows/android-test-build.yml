@@ -74,17 +74,13 @@ jobs:
           packages: "platforms;android-36"
           accept-android-sdk-licenses: true
       - run: sdkmanager 'ndk;28.2.13676358'
-      - name: Load Maven mirrors init script
-        run: |
-          mkdir -p ~/.gradle/init.d
-          curl -fsSL https://gitee.com/aliyun/maven/raw/master/init.gradle -o ~/.gradle/init.d/maven-mirror.gradle
       - name: Build debug APK
         run: python scripts/build_android.py --abi arm64-v8a --debug
       - uses: actions/upload-artifact@v6
         with:
           name: hongguojian-debug-0.1.54-99
-          path:
-            - dist/android/*.apk
-            - dist/android/SHA256SUMS.txt
+          path: |
+            dist/android/*.apk
+            dist/android/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
