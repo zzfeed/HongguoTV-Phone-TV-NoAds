@@ -1,97 +1,88 @@
-import java.util.Properties
-import java.util.Base64
+name: Android test package
 
-plugins {
-    id("com.android.application")
-    id("dev.flutter.flutter-gradle-plugin")
-}
+on:
+  push:
+    branches: [fix/hongguo-playback-0.1.54]
+  workflow_dispatch:
 
-val dartDefines = providers.gradleProperty("dart-defines").orNull.orEmpty()
-    .split(",").filter { it.isNotEmpty() }
-    .associate {
-        val decoded = String(Base64.getDecoder().decode(it), Charsets.UTF_8)
-        decoded.substringBefore("=") to decoded.substringAfter("=", "")
-    }
-val allSources = dartDefines["ALL_SOURCES"] == "true"
-val isolatedTest = dartDefines["ISOLATED_TEST"] == "true"
+permissions:
+  contents: read
 
-val releaseKey = rootProject.file("key.properties")
-val releaseProperties = Properties()
-if (releaseKey.exists()) {
-    releaseKey.inputStream().use { releaseProperties.load(it) }
-}
+concurrency:
+  group: android-test-${{ github.ref }}
+  cancel-in-progress: true
 
-android {
-    namespace = "com.hongguo.tv"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = "28.2.13676358"
+env:
+  GOPROXY: https://proxy.golang.org,direct
+  GOSUMDB: sum.golang.org
 
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/go.mod
+          cache-dependency-path: native/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Check committed Dart formatting
+        run: |
+          dart format lib test
+          git diff --exit-code -- lib test
+      - run: flutter analyze --no-pub --no-fatal-infos lib test
+      - name: Targeted widget and preference tests
+        run: |
+          flutter test --no-pub --dart-define=DISABLE_REMOTE_IMAGES=true \
+            test/danmaku_size_density_test.dart \
+            test/danmaku_widget_test.dart \
+            test/local_persistence_test.dart
+      - run: go vet ./core/
+        working-directory: native
+      - run: go test ./core/ -count=1
+        working-directory: native
 
-    buildFeatures { buildConfig = true }
-
-    defaultConfig {
-        applicationId = if (isolatedTest) "com.hongguo.tv.streamtest" else "com.hongguo.tv"
-        buildConfigField("boolean", "UPDATER_ALL_SOURCES", (allSources && !isolatedTest).toString())
-        minSdk = 21
-        targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
-        manifestPlaceholders["appLabel"] = if (isolatedTest) "果子乐取流测试" else if (flutter.versionName.contains("-test.")) "果子乐（测试）" else "果子乐"
-        manifestPlaceholders["appBanner"] = "@drawable/tv_banner_hongguo"
-    }
-
-    signingConfigs {
-        if (releaseKey.exists()) {
-            create("release") {
-                val rawStore = requireNotNull(releaseProperties.getProperty("storeFile"))
-                storeFile = if (file(rawStore).exists()) file(rawStore) else rootProject.file(rawStore)
-                storePassword = requireNotNull(releaseProperties.getProperty("storePassword"))
-                keyAlias = requireNotNull(releaseProperties.getProperty("keyAlias"))
-                keyPassword = requireNotNull(releaseProperties.getProperty("keyPassword"))
-            }
-        }
-    }
-
-    buildTypes {
-        debug {
-            applicationIdSuffix = ".debug"
-        }
-        release {
-            signingConfig = signingConfigs.getByName(if (releaseKey.exists() && !isolatedTest) "release" else "debug")
-        }
-    }
-
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-    }
-}
-
-flutter { source = "../.." }
-
-tasks.withType<JavaCompile>().configureEach {
-    if (name.contains("Release")) {
-        doFirst {
-            val registrant = file("src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java")
-            if (registrant.exists()) {
-                val generated = registrant.readText()
-                val integrationPlugin = Regex(
-                    """(?s)    try \{\s*flutterEngine\.getPlugins\(\)\.add\(new dev\.flutter\.plugins\.integration_test\.IntegrationTestPlugin\(\)\);\s*\} catch \(Exception e\) \{[^}]*\}\s*"""
-                )
-                val release = generated.replace(integrationPlugin, "")
-                if (release != generated) registrant.writeText(release)
-            }
-        }
-    }
-}
+  android:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/go.mod
+          cache-dependency-path: native/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36"
+          accept-android-sdk-licenses: true
+      - run: sdkmanager 'ndk;28.2.13676358'
+      - name: Build debug APK
+        run: python scripts/build_android.py --abi arm64-v8a --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hongguojian-debug-0.1.54-99
+          path: dist/android/*
+          if-no-files-found: error
+          retention-days: 14
