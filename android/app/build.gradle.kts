@@ -36,7 +36,7 @@ android {
     defaultConfig {
         applicationId = if (isolatedTest) "com.hongguo.tv.streamtest" else "com.hongguo.tv"
         buildConfigField("boolean", "UPDATER_ALL_SOURCES", (allSources && !isolatedTest).toString())
-        minSdk = 26
+        minSdk = 21
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
